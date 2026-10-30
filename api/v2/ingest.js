@@ -1,7 +1,7 @@
 "use strict";
 // POST /api/v2/ingest — forwards a source payload to that source's Zuper ingestion webhook.
 //
-// Request:  { source: "angi"|"thumbtack"|"lsa"|"meta", body: "<raw JSON string>", targetUrl?: "<browser-entered URL>" }
+// Request:  { source: "angi"|"thumbtack"|"lsa"|"meta"|"networx", body: "<raw JSON string>", targetUrl?: "<browser-entered URL>" }
 // Response: { ok: true, target: { masked, origin, signed }, upstream: { status, statusText, headers, body, latencyMs } }
 //       or  { ok: false, error: { kind, message }, target? }
 //

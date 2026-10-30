@@ -103,9 +103,19 @@ const ADAPTERS = {
       extra: rest,
     };
   },
+  networx: (p) => ({
+    ref: p.networx_id,
+    source: "Networx",
+    lead: {
+      first_name: p.first_name, last_name: p.last_name, email: p.email, phone: p.phone_number,
+      address: { street: p.address, city: p.city, state: p.state, zip_code: p.zip_code },
+      service: p.task_name, description: p.comments,
+    },
+    extra: { cost: p.cost, networx_client_id: p.networx_client_id, time_of_lead: p.time_of_lead },
+  }),
 };
 
-const MEDIUM = { angi: "ANGI", thumbtack: "THUMBTACK", lsa: "GOOGLE_LSA", meta: "META" };
+const MEDIUM = { angi: "ANGI", thumbtack: "THUMBTACK", lsa: "GOOGLE_LSA", meta: "META", networx: "NETWORX" };
 const DEFAULT_PIPELINE_UID = crypto.randomUUID();
 
 // lead_* names, external_id, medium, lead_type: from the Lead API Postman collection.
@@ -231,6 +241,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`Mock ingestion server  http://localhost:${PORT}   (CORS ${CORS ? "on" : "off"})`);
-  console.log(`  webhook  POST http://localhost:${PORT}/hooks/<angi|thumbtack|lsa|meta>/<token>`);
+  console.log(`  webhook  POST http://localhost:${PORT}/hooks/<angi|thumbtack|lsa|meta|networx>/<token>`);
   console.log(`  lead API GET  http://localhost:${PORT}/api/v1/leads[/<lead_uid>]   (any x-api-key)`);
 });

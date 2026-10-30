@@ -29,7 +29,7 @@ Each source has its own ingestion webhook, and **the token in the URL is a secre
 
 | Env var | Purpose |
 |---|---|
-| `ZUPER_WEBHOOK_URL_ANGI` / `_THUMBTACK` / `_LSA` / `_META` | Ingestion webhook for each source |
+| `ZUPER_WEBHOOK_URL_ANGI` / `_THUMBTACK` / `_LSA` / `_META` / `_NETWORX` | Ingestion webhook for each source |
 | `ZUPER_WEBHOOK_SIGNING_SECRET_<SOURCE>` | Optional. Adds an HMAC-SHA256 signature of the body (`X-Hub-Signature-256: sha256=…`) |
 | `ZUPER_WEBHOOK_HEADERS_<SOURCE>` | Optional. Extra static headers, given as JSON |
 | `ZUPER_LEAD_API_BASE_URL`, `ZUPER_LEAD_API_KEY` | Optional. After a send, fetches the created Lead (`GET /api/v1/leads/{id}` with an `x-api-key` header; override these with `_PATH` and `_KEY_HEADER`) |
@@ -79,3 +79,4 @@ npm test        # proxy routes: forwarding, signing, allowlist, no secrets in re
   - **The source → Lead field pairs** are the tool's own config (`V2_MAPPINGS` in `index.html`).
   - **Lead values, Lead IDs and the ✓ marks** come only from the real response. Field names are matched by common aliases, so the page keeps working if the response format changes.
 - The Meta **Zapier** payload is modelled on what Zapier's "Facebook Lead Ads → New Lead" trigger outputs. Check it against a real Zap run.
+- The **Networx** payload (v2 only) copies a captured live Networx webhook body. It has snake_case fields, followed by camelCase copies of the multi-word ones. Networx also sends an `authorization` header with each lead. If the webhook checks that header, set `ZUPER_WEBHOOK_HEADERS_NETWORX={"Authorization":"…"}`.

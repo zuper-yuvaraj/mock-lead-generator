@@ -130,6 +130,17 @@ test("signing secret adds an HMAC-SHA256 signature of the raw body", async () =>
   assert.equal(received[0].headers["x-hub-signature-256"], expected);
 });
 
+test("networx forwards its static Authorization header without echoing it", async () => {
+  process.env.ZUPER_WEBHOOK_URL_NETWORX = upstreamUrl(`/hooks/networx/${TOKEN}`);
+  process.env.ZUPER_WEBHOOK_HEADERS_NETWORX = JSON.stringify({ Authorization: "nx-auth-123456" });
+  const body = JSON.stringify({ networx_id: 31056761, first_name: "Gilda" });
+  const { json, text } = await call("/api/v2/ingest", { body: { source: "networx", body } });
+  assert.equal(json.upstream.status, 201);
+  assert.equal(received[0].body, body);
+  assert.equal(received[0].headers.authorization, "nx-auth-123456");
+  assert.ok(!text.includes("nx-auth-123456"), "auth header leaked in ingest response");
+});
+
 test("not configured → 400 not_configured", async () => {
   const { status, json } = await call("/api/v2/ingest", { body: { source: "angi", body: "{}" } });
   assert.equal(status, 400);

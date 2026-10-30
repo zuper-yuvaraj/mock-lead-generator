@@ -3308,6 +3308,7 @@
       thumbtack: { label: "Thumbtack" },
       lsa: { label: "Google LSA" },
       meta: { label: "Meta" },
+      networx: { label: "Networx" },
     };
     const V2_SOURCE_KEYS = Object.keys(V2_SOURCES);
     const V2_META_FORMATS = [
@@ -3343,7 +3344,7 @@
     };
 
     // ------------------------------------------------------------
-    // Payloads — reuse the v1 generators; Meta also gets the Zapier shape
+    // Payloads — reuse the v1 generators; Meta also gets the Zapier shape, Networx is v2-only
     // ------------------------------------------------------------
 
     // "Facebook Lead Ads → New Lead" trigger output as POSTed by "Webhooks by Zapier"
@@ -3381,10 +3382,63 @@
       };
     }
 
+    // Networx lead webhook body, matching a captured live POST: snake_case fields first, then a
+    // camelCase copy of every multi-word one; phone and phone_number carry the same number.
+    // Only "Roof Replace - Asphalt Shingle" was captured; the other task names follow its pattern.
+    const NETWORX_TASK_NAMES = {
+      storm: "Roof Repair - Asphalt Shingle",
+      age: "Roof Replace - Asphalt Shingle",
+      leak: "Roof Repair - Asphalt Shingle",
+      insurance: "Roof Replace - Asphalt Shingle",
+      gutter: "Gutter Install - Seamless",
+      spam: "Roof Repair - Other",
+    };
+
+    function generateNetworxLead(scenarioKey, metroKey) {
+      const scenario = SCENARIOS[scenarioKey];
+      const metro = METROS[metroKey];
+      const first = pickFrom(FIRST_NAMES);
+      const last = pickFrom(LAST_NAMES);
+      const addr = randomAddress(metro);
+      const phone = randomPhone(metro.areaCode);
+      const taskName = NETWORX_TASK_NAMES[scenarioKey];
+      const networxId = parseInt(randId(8));
+      const clientId = parseInt(randId(7));
+      // "2026-10-29 12:21:44": no zone on the wire, so UTC is used here.
+      const timeOfLead = isoZ(new Date()).replace("T", " ").replace("Z", "");
+      return {
+        name: `${first} ${last}`,
+        first_name: first,
+        last_name: last,
+        email: randomEmail(first, last),
+        phone_number: phone,
+        phone,
+        address: addr.street,
+        city: addr.city,
+        state: addr.state,
+        zip_code: addr.zip,
+        task_name: taskName,
+        comments: pickFrom(["", pickFrom(scenario.descriptions)]),
+        networx_id: networxId,
+        networx_client_id: clientId,
+        cost: randInt(scenario.leadPriceRange[0], scenario.leadPriceRange[1]),
+        time_of_lead: timeOfLead,
+        firstName: first,
+        lastName: last,
+        phoneNumber: phone,
+        zipCode: addr.zip,
+        taskName,
+        networxId,
+        networxClientId: clientId,
+        timeOfLead,
+      };
+    }
+
     function v2GeneratePayload(source, scenarioKey, metroKey, metaFormat) {
       if (source === "angi") return cleanPayload(generateAngiLead(scenarioKey, metroKey));
       if (source === "thumbtack") return cleanPayload(generateThumbtackLead(scenarioKey, metroKey));
       if (source === "lsa") return cleanPayload(generateLsaLead(scenarioKey, metroKey));
+      if (source === "networx") return generateNetworxLead(scenarioKey, metroKey);
       if (metaFormat === "graph") {
         // Same single-call shape v1 sends with "Include Phase 2" on.
         const l = generateMetaLead(scenarioKey, metroKey);
@@ -3540,6 +3594,29 @@
           { title: "Campaign", paths: ["lead_data.campaign_id", "lead_data.campaign_name", "lead_data.adset_id", "lead_data.adset_name", "lead_data.ad_id", "lead_data.ad_name", "lead_data.platform", "lead_data.is_organic"] },
           { title: "Form answers", fieldData: "lead_data.field_data", exclude: ["full_name", "email", "phone_number", "zip_code"] },
           { title: "Webhook notification (Phase 1)", paths: ["object", "entry"] },
+          { title: "Other source fields", rest: true },
+        ],
+      },
+      networx: {
+        fields: [
+          { lead: "first_name", from: "first_name" },
+          { lead: "last_name", from: "last_name" },
+          { lead: "email", from: "email" },
+          { lead: "phone", from: "phone_number" },
+          { lead: "address.street", from: "address" },
+          { lead: "address.city", from: "city" },
+          { lead: "address.state", from: "state" },
+          { lead: "address.zip", from: "zip_code" },
+          { lead: "service", from: "task_name", loose: true },
+          { lead: "description", from: "comments" },
+          { lead: "external_id", from: "networx_id" },
+          { lead: "source", value: "Networx", loose: true, note: "set by the source endpoint" },
+        ],
+        extras: [
+          { title: "Lead cost & time", paths: ["cost", "time_of_lead"] },
+          { title: "Networx references", paths: ["networx_client_id"] },
+          { title: "Contact extras", paths: ["name", "phone"] },
+          { title: "camelCase copies", paths: ["firstName", "lastName", "phoneNumber", "zipCode", "taskName", "networxId", "networxClientId", "timeOfLead"] },
           { title: "Other source fields", rest: true },
         ],
       },
@@ -5120,6 +5197,7 @@
               <div>schema_note: v2 posts the editor payload as-is (compact JSON) to the source's own webhook; no ?source= param, the endpoint identifies the source.</div>
               <div>schema_note: angi / thumbtack payloads are the vendor's raw body (same generators as v1). lsa is the google ads local_services_lead resource.</div>
               <div>schema_note: meta (zapier) approximates the Facebook Lead Ads → New Lead trigger as sent by Webhooks by Zapier; meta (graph webhook) is v1's leadgen event + lead_data.</div>
+              <div>schema_note: networx mirrors a captured networx webhook body (snake_case plus camelCase copies). networx also sends an authorization header; set ZUPER_WEBHOOK_HEADERS_NETWORX to replay it.</div>
               <div>schema_note: lead mapping pairs are tool config (V2_MAPPINGS); lead values, ✓ marks and lead ids come only from the actual response.</div>
             </div>
           </main>
