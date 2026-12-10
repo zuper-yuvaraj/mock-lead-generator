@@ -141,6 +141,17 @@ test("networx forwards its static Authorization header without echoing it", asyn
   assert.ok(!text.includes("nx-auth-123456"), "auth header leaked in ingest response");
 });
 
+test("homebuddy is a known source and forwards the body unchanged", async () => {
+  process.env.ZUPER_WEBHOOK_URL_HOMEBUDDY = upstreamUrl(`/hooks/homebuddy/${TOKEN}`);
+  const body = JSON.stringify({ uuid: "78a0579e-bb2a-42cc-b31e-7ce1c0255938", firstName: "Homebuddy", price: "45" });
+  const { json, text } = await call("/api/v2/ingest", { body: { source: "homebuddy", body } });
+  assert.equal(json.upstream.status, 201);
+  assert.equal(received[0].body, body);
+  assert.ok(!text.includes(TOKEN), "token leaked in ingest response");
+  const config = await call("/api/v2/config", { method: "GET" });
+  assert.ok(config.json.sources.homebuddy, "homebuddy missing from /api/v2/config");
+});
+
 test("not configured → 400 not_configured", async () => {
   const { status, json } = await call("/api/v2/ingest", { body: { source: "angi", body: "{}" } });
   assert.equal(status, 400);

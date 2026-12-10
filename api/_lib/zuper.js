@@ -7,7 +7,7 @@
 
 const crypto = require("crypto");
 
-const SOURCES = ["angi", "thumbtack", "lsa", "meta", "networx"];
+const SOURCES = ["angi", "thumbtack", "lsa", "meta", "networx", "homebuddy"];
 const DEFAULT_ALLOWED_HOSTS = ["zuperpro.com", "zuper.co"];
 const DEFAULT_SIGNATURE_HEADER = "X-Hub-Signature-256";
 const DEFAULT_LEAD_API_PATH = "/api/v1/leads/{id}";

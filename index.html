@@ -3309,6 +3309,7 @@
       lsa: { label: "Google LSA" },
       meta: { label: "Meta" },
       networx: { label: "Networx" },
+      homebuddy: { label: "Homebuddy" },
     };
     const V2_SOURCE_KEYS = Object.keys(V2_SOURCES);
     const V2_META_FORMATS = [
@@ -3436,11 +3437,59 @@
       };
     }
 
+    // Homebuddy lead webhook body, matching a captured POST: flat camelCase fields, a 10-digit
+    // phone, price as a string, and the project answers folded into one "Question: Answer." line.
+    // The capture's streetAddress held "City, ST, US"; a real street is generated here instead.
+    const HOMEBUDDY_PROJECTS = {
+      storm: [["Project type", "Roof repair"], ["Reason", "Storm damage"], ["Roof material", "Asphalt shingle"]],
+      age: [["Project type", "Roof replacement"], ["Roof age", () => `${randInt(15, 30)} years`], ["Roof material", "Asphalt shingle"]],
+      leak: [["Project type", "Roof repair"], ["Reason", "Leak"], ["Roof material", () => pickFrom(["Asphalt shingle", "Metal", "Tile"])]],
+      insurance: [["Project type", "Roof replacement"], ["Insurance claim", "Yes"], ["Roof material", "Asphalt shingle"]],
+      gutter: [["Project type", "Gutter installation"], ["Gutter material", () => pickFrom(["Aluminum", "Seamless aluminum", "Copper"])], ["Linear feet", () => String(randInt(80, 220))]],
+      spam: [["Project type", "Other"]],
+    };
+
+    function generateHomebuddyLead(scenarioKey, metroKey) {
+      const scenario = SCENARIOS[scenarioKey];
+      const metro = METROS[metroKey];
+      const first = pickFrom(FIRST_NAMES);
+      const last = pickFrom(LAST_NAMES);
+      const addr = randomAddress(metro);
+      const answers = [
+        ...HOMEBUDDY_PROJECTS[scenarioKey],
+        ["Built area", () => `${(randInt(12, 45) * 100).toLocaleString("en-US")} sq ft`],
+        ["Stories", () => String(randInt(1, 3))],
+        ["Building permit", () => pickFrom(["Yes", "No", "Not sure"])],
+      ];
+      const description = answers.map(([q, a]) => `${q}: ${typeof a === "function" ? a() : a}.`).join(" ");
+      const uuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+        : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => ((c === "x" ? randInt(0, 15) : randInt(8, 11))).toString(16));
+      const certChars = "abcdefghijklmnopqrstuvwxyz0123456789";
+      const cert = Array.from({ length: 40 }, () => pickFrom(certChars.split(""))).join("");
+      return {
+        uuid,
+        firstName: first,
+        lastName: last,
+        fullName: `${first} ${last}`,
+        email: randomEmail(first, last),
+        phoneNumber: randomPhone(metro.areaCode),
+        zipCode: addr.zip,
+        streetAddress: addr.street,
+        city: addr.city,
+        stateCode: addr.state,
+        countryCode: "US",
+        description,
+        price: String(randInt(scenario.leadPriceRange[0], scenario.leadPriceRange[1])),
+        trustedFormUrl: `https://cert.trustedform.com/${cert}`,
+      };
+    }
+
     function v2GeneratePayload(source, scenarioKey, metroKey, metaFormat) {
       if (source === "angi") return cleanPayload(generateAngiLead(scenarioKey, metroKey));
       if (source === "thumbtack") return cleanPayload(generateThumbtackLead(scenarioKey, metroKey));
       if (source === "lsa") return cleanPayload(generateLsaLead(scenarioKey, metroKey));
       if (source === "networx") return generateNetworxLead(scenarioKey, metroKey);
+      if (source === "homebuddy") return generateHomebuddyLead(scenarioKey, metroKey);
       if (metaFormat === "graph") {
         // Same single-call shape v1 sends with "Include Phase 2" on.
         const l = generateMetaLead(scenarioKey, metroKey);
@@ -3465,6 +3514,7 @@
       "address.city": ["city"],
       "address.state": ["state", "state_code", "stateCode", "province", "region"],
       "address.zip": ["zip", "zip_code", "zipCode", "zipcode", "postal_code", "postalCode"],
+      "address.country": ["country", "country_code", "countryCode"],
       service: ["service", "lead_service", "service_type", "serviceType", "service_name", "category", "job_category", "project_type"],
       description: ["lead_summary", "lead_description", "description", "notes", "summary"],
       source: ["source", "lead_source", "leadSource", "source_name", "sourceName", "medium", "channel"],
@@ -3619,6 +3669,28 @@
           { title: "Networx references", paths: ["networx_client_id"] },
           { title: "Contact extras", paths: ["name", "phone"] },
           { title: "camelCase copies", paths: ["firstName", "lastName", "phoneNumber", "zipCode", "taskName", "networxId", "networxClientId", "timeOfLead"] },
+          { title: "Other source fields", rest: true },
+        ],
+      },
+      homebuddy: {
+        fields: [
+          { lead: "first_name", from: "firstName" },
+          { lead: "last_name", from: "lastName" },
+          { lead: "email", from: "email" },
+          { lead: "phone", from: "phoneNumber" },
+          { lead: "address.street", from: "streetAddress" },
+          { lead: "address.city", from: "city" },
+          { lead: "address.state", from: "stateCode" },
+          { lead: "address.zip", from: "zipCode" },
+          { lead: "address.country", from: "countryCode", loose: true },
+          { lead: "description", from: "description" },
+          { lead: "external_id", from: "uuid" },
+          { lead: "source", value: "Homebuddy", loose: true, note: "set by the source endpoint" },
+        ],
+        extras: [
+          { title: "Lead cost", paths: ["price"] },
+          { title: "Consent", paths: ["trustedFormUrl"] },
+          { title: "Contact extras", paths: ["fullName"] },
           { title: "Other source fields", rest: true },
         ],
       },
@@ -5246,6 +5318,7 @@
               <div>schema_note: angi / thumbtack payloads are the vendor's raw body (same generators as v1). lsa is the google ads local_services_lead resource.</div>
               <div>schema_note: meta (zapier) approximates the Facebook Lead Ads → New Lead trigger as sent by Webhooks by Zapier; meta (graph webhook) is v1's leadgen event + lead_data.</div>
               <div>schema_note: networx mirrors a captured networx webhook body (snake_case plus camelCase copies). networx also sends an authorization header; set ZUPER_WEBHOOK_HEADERS_NETWORX to replay it.</div>
+              <div>schema_note: homebuddy mirrors a captured homebuddy webhook body (flat camelCase, uuid as the external id, project answers folded into description).</div>
               <div>schema_note: lead mapping pairs are tool config (V2_MAPPINGS); lead values, ✓ marks and lead ids come only from the actual response.</div>
             </div>
           </main>
