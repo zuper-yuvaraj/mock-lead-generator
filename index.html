@@ -3318,7 +3318,9 @@
     // "Any scenario" leaves out spam, matching v1's defaults.
     const V2_ANY_SCENARIOS = SCENARIO_KEYS.filter(k => k !== "spam");
     const V2_STORAGE = { prefs: "zgv2.prefs", endpoints: "zgv2.endpoints", tests: "zgv2.tests", version: "zg.version" };
-    const V2_TEST_LIMIT = 20;
+    // Holds a full batch: Send can create up to V2_COUNT_MAX leads in one go.
+    const V2_COUNT_MAX = 50;
+    const V2_TEST_LIMIT = V2_COUNT_MAX;
     const V2_BODY_LIMIT = 200000;
     const V2_LEAD_API_DEFAULT_PATH = "/api/v1/leads/{id}";
     const V2_LEAD_API_DEFAULT_HEADER = "x-api-key";
@@ -4417,7 +4419,7 @@
       );
     }
 
-    function V2RequestPanel({ source, onSource, metaFormat, onMetaFormat, endpoint, transport, configLoading, onConfigure, draft, onText, validity, onFormat, onReset, onCopy, onSend, sending }) {
+    function V2RequestPanel({ source, onSource, metaFormat, onMetaFormat, endpoint, transport, configLoading, onConfigure, draft, onText, validity, onFormat, onReset, onCopy, onSend, sending, count, batch, onStop }) {
       const edited = !!draft && draft.text !== draft.generated;
       const canSend = !!draft && validity.ok && endpoint.configured && !sending;
       const label = V2_SOURCES[source].label;
@@ -4484,13 +4486,21 @@
           />
           {!validity.ok && draft && <div className="json-error-msg">Invalid JSON — fix it before sending: {validity.message}</div>}
           <div className="v2-send-bar">
-            <button className="btn btn-primary v2-send" onClick={onSend} disabled={!canSend}>
-              {sending
-                ? <><span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" /> Sending…</>
-                : <><IconSend /> Send Lead</>}
-            </button>
+            {sending && batch ? (
+              <button className="btn btn-primary v2-send" onClick={onStop} title="Stop after the lead in flight">
+                <span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" /> Sending {batch.done + 1} of {batch.total} · Stop
+              </button>
+            ) : (
+              <button className="btn btn-primary v2-send" onClick={onSend} disabled={!canSend}>
+                {sending
+                  ? <><span className="loading-dot" /><span className="loading-dot" /><span className="loading-dot" /> Sending…</>
+                  : <><IconSend /> {count > 1 ? `Send ${count} Leads` : "Send Lead"}</>}
+              </button>
+            )}
             <span className="v2-send-hint">
-              {transport === "proxy" ? "browser → /api/v2/ingest → Zuper webhook" : "browser → Zuper webhook (direct, needs CORS)"} · re-sending the same payload tests dedup
+              {transport === "proxy" ? "browser → /api/v2/ingest → Zuper webhook" : "browser → Zuper webhook (direct, needs CORS)"} · {count > 1
+                ? `lead 1 is this payload, the other ${count - 1} are freshly generated (same scenario & metro)`
+                : "re-sending the same payload tests dedup"}
             </span>
           </div>
         </section>
@@ -4841,6 +4851,9 @@
       const [metaFormat, setMetaFormat] = useState(prefs.metaFormat === "graph" ? "graph" : "zapier");
       const [scenario, setScenario] = useState(prefs.scenario === "any" || SCENARIOS[prefs.scenario] ? prefs.scenario : "any");
       const [metro, setMetro] = useState(METROS[prefs.metro] ? prefs.metro : "dallas");
+      const [count, setCount] = useState(Number.isInteger(prefs.count) && prefs.count >= 1 && prefs.count <= V2_COUNT_MAX ? prefs.count : 1);
+      const [batch, setBatch] = useState(null);
+      const stopRef = useRef(false);
       const [transportPref, setTransportPref] = useState(prefs.transport === "direct" ? "direct" : "proxy");
       const [drafts, setDrafts] = useState({});
       const [serverConfig, setServerConfig] = useState({ status: "loading" });
@@ -4858,7 +4871,7 @@
       const draft = drafts[payloadKey];
       const sourceLabel = V2_SOURCES[source].label;
 
-      useEffect(() => { v2Store.set(V2_STORAGE.prefs, { source, metaFormat, scenario, metro, transport: transportPref }); }, [source, metaFormat, scenario, metro, transportPref]);
+      useEffect(() => { v2Store.set(V2_STORAGE.prefs, { source, metaFormat, scenario, metro, count, transport: transportPref }); }, [source, metaFormat, scenario, metro, count, transportPref]);
       useEffect(() => { v2Store.set(V2_STORAGE.endpoints, browserEndpoints); }, [browserEndpoints]);
       useEffect(() => { v2Store.set(V2_STORAGE.tests, tests); }, [tests]);
 
@@ -4983,14 +4996,8 @@
         }
       }, [patchTest]);
 
-      const send = async () => {
-        if (sendingRef.current) return;
-        if (!validity.ok) { showToast("Fix the JSON before sending"); return; }
-        if (!endpoint.configured) { setEditing(source); showToast(`Configure the ${sourceLabel} webhook first`); return; }
-        sendingRef.current = true;
-        setSending(true);
-        setActiveTestId(null);
-        const body = JSON.stringify(validity.value);
+      const sendOne = async (value, scn, edited) => {
+        const body = JSON.stringify(value);
         const ts = Date.now();
         const result = transport === "proxy"
           ? await v2PostProxy("/api/v2/ingest", { source, body, targetUrl: endpoint.origin === "browser" ? endpoint.url : undefined })
@@ -5000,8 +5007,8 @@
           ts,
           source,
           mappingKey: payloadKey,
-          scenario: draft.scenario,
-          edited: draft.text !== draft.generated,
+          scenario: scn,
+          edited,
           transport,
           endpoint: { masked: (result.target && result.target.masked) || endpoint.masked || null, origin: endpoint.origin },
           requestBody: body,
@@ -5014,15 +5021,49 @@
           leadId: a.leadId ? a.leadId.value : null,
           duplicate: a.duplicate,
           queued: !!a.queued,
-          name: v2PayloadName(payloadKey, validity.value),
+          name: v2PayloadName(payloadKey, value),
         };
         setTests(list => [test, ...list].slice(0, V2_TEST_LIMIT));
         setActiveTestId(test.id);
+        return { test, a };
+      };
+
+      // Sends `count` leads one after another: the editor payload first, then freshly generated ones.
+      const send = async () => {
+        if (sendingRef.current) return;
+        if (!validity.ok) { showToast("Fix the JSON before sending"); return; }
+        if (!endpoint.configured) { setEditing(source); showToast(`Configure the ${sourceLabel} webhook first`); return; }
+        sendingRef.current = true;
+        stopRef.current = false;
+        setSending(true);
+        setActiveTestId(null);
+        const total = count;
+        const sent = [];
+        for (let i = 0; i < total && !stopRef.current; i++) {
+          if (total > 1) setBatch({ done: i, total });
+          let value = validity.value, scn = draft.scenario, edited = draft.text !== draft.generated;
+          if (i > 0) {
+            scn = scenario === "any" ? pickFrom(V2_ANY_SCENARIOS) : scenario;
+            value = v2GeneratePayload(source, scn, metro, metaFormat);
+            edited = false;
+          }
+          sent.push(await sendOne(value, scn, edited));
+          if (i === 0) requestAnimationFrame(() => responseRef.current && responseRef.current.scrollIntoView({ behavior: "smooth", block: "start" }));
+        }
         sendingRef.current = false;
         setSending(false);
-        requestAnimationFrame(() => responseRef.current && responseRef.current.scrollIntoView({ behavior: "smooth", block: "start" }));
-        if (a.verdict.ok && leadApiRef.current.ready && (a.leadId || !a.leadCtx)) lookupLead(test, a.leadId ? { leadId: a.leadId.value } : {});
+        setBatch(null);
+        if (total > 1) {
+          const failed = sent.filter(s => !s.a.verdict.ok).length;
+          showToast(`${sent.length < total ? `Stopped after ${sent.length} of ${total}` : `Sent ${total} leads`}${failed ? ` · ${failed} failed` : ""}`);
+        }
+        // Lead API lookups run one at a time so a batch doesn't flood it with polls.
+        if (!leadApiRef.current.ready) return;
+        for (const { test, a } of sent) {
+          if (a.verdict.ok && (a.leadId || !a.leadCtx)) await lookupLead(test, a.leadId ? { leadId: a.leadId.value } : {});
+        }
       };
+      const stopBatch = () => { stopRef.current = true; };
 
       const changeSource = (s) => { setSource(s); setActiveTestId(null); };
       const changeMetaFormat = (f) => { setMetaFormat(f); setActiveTestId(null); };
@@ -5102,6 +5143,10 @@
                 {METRO_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
+            <div style={{ marginBottom: 20 }}>
+              <div className="label">Leads to send <span style={{ textTransform: "none", letterSpacing: 0, color: "var(--gray-400)", fontWeight: 400 }}>1–{V2_COUNT_MAX}</span></div>
+              <input type="number" className="field" min="1" max={V2_COUNT_MAX} value={count} disabled={sending} onChange={e => setCount(Math.max(1, Math.min(V2_COUNT_MAX, parseInt(e.target.value) || 1)))} />
+            </div>
             <button className="btn btn-primary" style={{ width: "100%", justifyContent: "center", padding: "11px 16px", fontSize: 14 }} onClick={generate} disabled={sending}>
               <IconBolt /> Generate new {sourceLabel} payload
             </button>
@@ -5176,6 +5221,9 @@
                   onCopy={copyDraft}
                   onSend={send}
                   sending={sending}
+                  count={count}
+                  batch={batch}
+                  onStop={stopBatch}
                 />
                 <V2ResponsePanel
                   test={activeTest}

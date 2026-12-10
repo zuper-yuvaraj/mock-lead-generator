@@ -10,6 +10,8 @@ A single page with two versions. The switch under the logo changes between them,
   - the source-specific data that was kept (**Additional Source Data**)
   - a list of **Recent Tests**
 
+  Set **Leads to send** (1–50) to create several leads in one go. Lead 1 is the payload in the editor, and the rest are freshly generated with the same scenario and metro. They are sent one at a time, each appears in Recent Tests, and **Stop** ends the batch after the lead in flight.
+
 ```
 source payload → Zuper webhook → source adapter → Lead object → default pipeline / New
 ```
